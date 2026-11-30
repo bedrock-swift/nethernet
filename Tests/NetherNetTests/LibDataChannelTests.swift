@@ -76,3 +76,56 @@ func nativePeersExchangeFragmentedMessages() async throws {
     await server.close()
     #expect(reply == payload)
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["NETHERNET_TEST_LIBRARY"] != nil))
+func nativePeersShareOneServerICEPort() async throws {
+    let library = try #require(ProcessInfo.processInfo.environment["NETHERNET_TEST_LIBRARY"])
+    let address = LANAddress(address: 0x7f000001, port: 0)
+    let port = try LANSocket(bindTo: LANAddress(address: 0, port: 0)).localAddress.port
+    let serverAPI = try LibDataChannel(libraryPath: library, icePorts: port...port, enableICEUDPMux: true)
+    let clientAPI = try LibDataChannel(libraryPath: library)
+    let server = try NetherNetLAN(on: address, advertisement: [1]) { try serverAPI.makePeer() }
+    let first = try NetherNetLAN(on: address) { try clientAPI.makePeer() }
+    let second = try NetherNetLAN(on: address) { try clientAPI.makePeer() }
+    await server.start()
+
+    try await withThrowingTaskGroup(of: Void.self) { group in
+        group.addTask {
+            var connections = server.connections.makeAsyncIterator()
+            let a = try await connect(first, to: server.localAddress)
+            let aPeer = try #require(await connections.next())
+            let b = try await connect(second, to: server.localAddress)
+            let bPeer = try #require(await connections.next())
+            try await a.send([1])
+            try await b.send([2])
+            var aMessages = aPeer.messages.makeAsyncIterator()
+            var bMessages = bPeer.messages.makeAsyncIterator()
+            #expect(try await aMessages.next() == [1])
+            #expect(try await bMessages.next() == [2])
+        }
+        group.addTask {
+            try await Task.sleep(for: .seconds(12))
+            throw LANError.timedOut
+        }
+        defer { group.cancelAll() }
+        do {
+            try await group.next()
+        } catch {
+            await first.close()
+            await second.close()
+            await server.close()
+            throw error
+        }
+    }
+
+    await first.close()
+    await second.close()
+    await server.close()
+}
+
+private func connect(_ client: NetherNetLAN, to address: LANAddress) async throws -> NetherNetConnection {
+    try await client.discover(at: address)
+    var advertisements = client.advertisements.makeAsyncIterator()
+    let advertisement = try #require(await advertisements.next())
+    return try await client.connect(to: advertisement.networkID)
+}

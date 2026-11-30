@@ -32,9 +32,11 @@ public final class LibDataChannel: @unchecked Sendable {
     private let symbols: [String: UnsafeMutableRawPointer]
     fileprivate let maximumBufferedAmount: Int
     fileprivate let icePorts: ClosedRange<UInt16>?
+    fileprivate let enableICEUDPMux: Bool
 
     public init(
-        libraryPath: String, maximumBufferedAmount: Int = 4 * 1024 * 1024, icePorts: ClosedRange<UInt16>? = nil
+        libraryPath: String, maximumBufferedAmount: Int = 4 * 1024 * 1024,
+        icePorts: ClosedRange<UInt16>? = nil, enableICEUDPMux: Bool = false
     ) throws {
         guard MemoryLayout<Int>.size == 8 else { throw WebRTCError.unsupportedArchitecture }
         guard maximumBufferedAmount > 0, maximumBufferedAmount <= Int(Int32.max) else { throw WebRTCError.invalidBufferLimit }
@@ -76,6 +78,7 @@ public final class LibDataChannel: @unchecked Sendable {
         symbols = resolved
         self.maximumBufferedAmount = maximumBufferedAmount
         self.icePorts = icePorts
+        self.enableICEUDPMux = enableICEUDPMux
     }
 
     public func makePeer() throws -> any WebRTCPeer {
@@ -234,6 +237,9 @@ private final class NativePeer: WebRTCPeer, @unchecked Sendable {
         let config = UnsafeMutableRawPointer.allocate(byteCount: 56, alignment: 8)
         defer { config.deallocate() }
         config.initializeMemory(as: UInt8.self, repeating: 0, count: 56)
+        if api.enableICEUDPMux {
+            config.storeBytes(of: UInt8(1), toByteOffset: 41, as: UInt8.self) // libjuice udp mux
+        }
         config.storeBytes(of: UInt8(1), toByteOffset: 42, as: UInt8.self) // disable auto negotiation
         if let ports = api.icePorts {
             config.storeBytes(of: ports.lowerBound, toByteOffset: 44, as: UInt16.self) // first ice udp port
