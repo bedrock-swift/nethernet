@@ -39,6 +39,36 @@ The default limit is eight sessions per IPv4 address or IPv6 /64, shared by play
 
 For Minecraft client identity, use `MinecraftKeySet.authenticatedPeer` with `HTTPJoinIdentity(authenticatePeer:)`. The connection exposes the verified token subject and key. The `verify` callback validates the offer without retaining a key. Persist the signing key for the server's SDP answers across restarts.
 
+### Persistent signing key
+
+Keep the key in `.keys/server.pem` and reuse it for every HTTP listener
+An unreadable or invalid existing PEM is reported instead of being replaced
+
+```swift
+import Foundation
+import NetherNet
+
+func signingKey(at url: URL) throws -> NetherNetSigningKey {
+    do {
+        return try NetherNetSigningKey(pemRepresentation: String(contentsOf: url, encoding: .utf8))
+    } catch CocoaError.fileReadNoSuchFile {
+        let directory = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
+        let key = NetherNetSigningKey()
+        try Data(key.pemRepresentation.utf8).write(to: url, options: .withoutOverwriting)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        return key
+    }
+}
+
+let key = try signingKey(at: URL(fileURLWithPath: ".keys/server.pem"))
+let identity = HTTPJoinIdentity(sign: { try key.assertion(for: $0) })
+```
+
+This example supplies signing only - combine it with your client authentication callback for an online server
+
 Cached Mojang keys continue to work during a refresh outage for up to six hours from the last successful fetch.
 
 ## Development

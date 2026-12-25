@@ -40,3 +40,32 @@ import Testing
     let another = try NetherNetSigningKey.verifier(pinning: NetherNetSigningKey().publicKeyDER)
     #expect(throws: NetherNetIdentityError.invalidSignature) { try another(assertion, payload) }
 }
+
+private func exampleSigningKey(at url: URL) throws -> NetherNetSigningKey {
+    do {
+        return try NetherNetSigningKey(pemRepresentation: String(contentsOf: url, encoding: .utf8))
+    } catch CocoaError.fileReadNoSuchFile {
+        let directory = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
+        let key = NetherNetSigningKey()
+        try Data(key.pemRepresentation.utf8).write(to: url, options: .withoutOverwriting)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        return key
+    }
+}
+
+
+@Test func persistedSigningKeyIsReusedAndInvalidPEMIsNotReplaced() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appendingPathComponent("server.pem")
+    let first = try exampleSigningKey(at: url)
+    let second = try exampleSigningKey(at: url)
+    #expect(first.publicKeyDER == second.publicKeyDER)
+    let invalid = Data("invalid pem".utf8)
+    try invalid.write(to: url)
+    #expect(throws: (any Error).self) { try exampleSigningKey(at: url) }
+    #expect(try Data(contentsOf: url) == invalid)
+}
